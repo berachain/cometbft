@@ -517,8 +517,13 @@ func (cs *State) AddCommit(commit *types.Commit, peerID p2p.ID) (bool, error) {
 		return false, nil
 	}
 
-	if cs.Votes.GetCommit(commit.Round) != nil {
-		cs.Logger.Debug("Received commit, but we already have one", "height", commit.Height, "peer_ID", peerID)
+	// One commit per height. Any valid commit for this height is for the same
+	// block, and HeightVoteSet holds a single slot that CommitRound points at:
+	// peers that committed in different rounds send different commits, and
+	// letting a later one overwrite the slot would leave CommitRound pointing
+	// at a round with no commit, so the height could never finalize.
+	if cs.Votes.HasCommit() {
+		cs.Logger.Debug("Received commit, but we already have one", "height", commit.Height, "round", commit.Round, "peer_ID", peerID)
 		return false, nil
 	}
 	if !commit.HasAggregatedSignature() {
