@@ -361,6 +361,39 @@ func TestVectorsCommits(t *testing.T) {
 	require.NoError(t, f.edValSet.VerifyCommit(chainID, f.blockID, height, edCommit))
 }
 
+// TestAggCommitAbsentSignatureSize checks that this line rejects oversized
+// signatures in aggregated absent entries exactly where bera-v1.x does
+// (MaxSignatureSize 96 there), so a proposer here can't commit a block that
+// bera-v1.x nodes fail to decode.
+func TestAggCommitAbsentSignatureSize(t *testing.T) {
+	f := newFixture(t)
+	for _, tc := range []struct {
+		sigLen    int
+		expectErr bool
+	}{
+		{bls12381.SignatureLength, false},
+		{bls12381.SignatureLength + 1, true},
+		{200, true},
+	} {
+		agg := f.aggCommit(t)
+		idx := -1
+		for i, cs := range agg.Signatures {
+			if cs.BlockIDFlag == types.BlockIDFlagAggCommitAbsent {
+				idx = i
+				break
+			}
+		}
+		require.GreaterOrEqual(t, idx, 0)
+		agg.Signatures[idx].Signature = make([]byte, tc.sigLen)
+
+		require.Equal(t, tc.expectErr, agg.ValidateBasic() != nil, "sig len %d", tc.sigLen)
+		pc := new(cmtproto.Commit)
+		require.NoError(t, pc.Unmarshal(mustMarshal(t, agg.ToProto())))
+		_, err := types.CommitFromProto(pc)
+		require.Equal(t, tc.expectErr, err != nil, "decode, sig len %d", tc.sigLen)
+	}
+}
+
 func durPtr(d time.Duration) *time.Duration { return &d }
 
 func paramsUpdate() *cmtproto.ConsensusParams {

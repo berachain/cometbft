@@ -6,6 +6,7 @@ import (
 
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"math"
 	"os"
 	"reflect"
@@ -17,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/cometbft/cometbft/crypto"
+	"github.com/cometbft/cometbft/crypto/bls12381"
 	"github.com/cometbft/cometbft/crypto/merkle"
 	"github.com/cometbft/cometbft/crypto/tmhash"
 	"github.com/cometbft/cometbft/libs/bits"
@@ -264,6 +266,31 @@ func TestCommitValidateBasic(t *testing.T) {
 			com := randCommit(time.Now())
 			tc.malleateCommit(com)
 			assert.Equal(t, tc.expectErr, com.ValidateBasic() != nil, "Validate Basic had an unexpected result")
+		})
+	}
+}
+
+func TestCommitSigValidateBasicAggregatedSignatureSize(t *testing.T) {
+	addr := crypto.AddressHash([]byte("validator_address"))
+	testCases := []struct {
+		flag      BlockIDFlag
+		sigLen    int
+		expectErr bool
+	}{
+		{BlockIDFlagAggCommit, bls12381.SignatureLength, false},
+		{BlockIDFlagAggCommit, bls12381.SignatureLength + 1, true},
+		{BlockIDFlagAggNil, bls12381.SignatureLength + 1, true},
+		{BlockIDFlagAggCommitAbsent, 0, false},
+		{BlockIDFlagAggCommitAbsent, bls12381.SignatureLength, false},
+		{BlockIDFlagAggCommitAbsent, bls12381.SignatureLength + 1, true},
+		{BlockIDFlagAggNilAbsent, 200, true},
+		{BlockIDFlagCommit, MaxSignatureSize, false},
+		{BlockIDFlagNil, MaxSignatureSize + 1, true},
+	}
+	for _, tc := range testCases {
+		t.Run(fmt.Sprintf("flag=%d/len=%d", tc.flag, tc.sigLen), func(t *testing.T) {
+			cs := CommitSig{BlockIDFlag: tc.flag, ValidatorAddress: addr, Signature: make([]byte, tc.sigLen)}
+			assert.Equal(t, tc.expectErr, cs.ValidateBasic() != nil)
 		})
 	}
 }
