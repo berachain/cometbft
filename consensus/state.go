@@ -1607,6 +1607,18 @@ func (cs *State) defaultDoPrevote(height int64, round int32) {
 			return
 		}
 
+		// Node-local backstop on top of timeliness, applied to every proposal
+		// regardless of POLRound. It lives here rather than in ValidateBlock so a
+		// wall-clock disagreement between nodes costs a nil prevote, never a panic
+		// in enterPrecommit or finalizeCommit.
+		if tol := cs.config.BlockTimeTolerance; tol > 0 && !cs.ProposalBlock.Time.Before(cmttime.Now().Add(tol)) {
+			logger.Info("prevote step: proposal block time is beyond block_time_tolerance; prevoting nil",
+				"block_time", cs.ProposalBlock.Time.Format(time.RFC3339Nano),
+				"tolerance", tol.String())
+			cs.signAddVote(cmtproto.PrevoteType, nil, types.PartSetHeader{}, nil)
+			return
+		}
+
 		if cs.Proposal.POLRound == -1 && !cs.proposalIsTimely() {
 			lowerBound, upperBound := cs.timelyProposalMargins()
 			// Use .String() to avoid passing a raw time.Duration to the logger,
