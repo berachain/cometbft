@@ -1619,6 +1619,20 @@ func (cs *State) defaultDoPrevote(height int64, round int32) {
 			return
 		}
 
+		// A re-proposal skips the timeliness check below only because +2/3
+		// already prevoted this block in POLRound (paper line 28, as on
+		// bera-v1.x). Without that polka a fresh block could claim
+		// POLRound >= 0 and carry any timestamp up to block_time_tolerance.
+		if cs.Proposal.POLRound >= 0 {
+			polBlockID, ok := cs.Votes.Prevotes(cs.Proposal.POLRound).TwoThirdsMajority()
+			if !ok || !cs.ProposalBlock.HashesTo(polBlockID.Hash) {
+				logger.Info("prevote step: no +2/3 prevotes for the proposal block in POLRound; prevoting nil",
+					"pol_round", cs.Proposal.POLRound)
+				cs.signAddVote(cmtproto.PrevoteType, nil, types.PartSetHeader{}, nil)
+				return
+			}
+		}
+
 		if cs.Proposal.POLRound == -1 && !cs.proposalIsTimely() {
 			lowerBound, upperBound := cs.timelyProposalMargins()
 			// Use .String() to avoid passing a raw time.Duration to the logger,
