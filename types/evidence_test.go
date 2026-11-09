@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/cometbft/cometbft/crypto"
+	"github.com/cometbft/cometbft/crypto/bls12381"
 	"github.com/cometbft/cometbft/crypto/tmhash"
 	cmtrand "github.com/cometbft/cometbft/libs/rand"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
@@ -75,6 +76,12 @@ func TestDuplicateVoteEvidenceValidation(t *testing.T) {
 			swap := ev.VoteA.Copy()
 			ev.VoteA = ev.VoteB.Copy()
 			ev.VoteB = swap
+		}, true},
+		{"Extension signature at BLS size", func(ev *DuplicateVoteEvidence) {
+			ev.VoteA.ExtensionSignature = make([]byte, bls12381.SignatureLength)
+		}, false},
+		{"Extension signature over BLS size", func(ev *DuplicateVoteEvidence) {
+			ev.VoteB.ExtensionSignature = make([]byte, bls12381.SignatureLength+1)
 		}, true},
 	}
 	for _, tc := range testCases {

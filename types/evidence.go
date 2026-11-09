@@ -10,6 +10,7 @@ import (
 	"time"
 
 	abci "github.com/cometbft/cometbft/abci/types"
+	"github.com/cometbft/cometbft/crypto/bls12381"
 	"github.com/cometbft/cometbft/crypto/merkle"
 	"github.com/cometbft/cometbft/crypto/tmhash"
 	cmtjson "github.com/cometbft/cometbft/libs/json"
@@ -137,6 +138,14 @@ func (dve *DuplicateVoteEvidence) ValidateBasic() error {
 	}
 	if err := dve.VoteB.ValidateBasic(); err != nil {
 		return fmt.Errorf("invalid VoteB: %w", err)
+	}
+	// Vote extensions on evidence are unsigned and never verified. Cap them at
+	// the size bera-v1.x enforces on decode so we never commit evidence v1.x
+	// nodes can't decode.
+	for _, vote := range []*Vote{dve.VoteA, dve.VoteB} {
+		if len(vote.ExtensionSignature) > bls12381.SignatureLength {
+			return fmt.Errorf("vote extension signature is too big (max: %d)", bls12381.SignatureLength)
+		}
 	}
 	// Enforce Votes are lexicographically sorted on blockID
 	if strings.Compare(dve.VoteA.BlockID.Key(), dve.VoteB.BlockID.Key()) >= 0 {

@@ -536,6 +536,33 @@ func TestVectorsEvidence(t *testing.T) {
 	v.eqHex(t, "dve_hash", ev.Hash())
 }
 
+// TestDuplicateVoteEvidenceExtensionSignatureSize checks that this line rejects
+// oversized extension signatures on evidence votes exactly where bera-v1.x does
+// (MaxSignatureSize 96 there), so it never commits evidence v1.x can't decode.
+func TestDuplicateVoteEvidenceExtensionSignatureSize(t *testing.T) {
+	f := newFixture(t)
+	otherBlockID := types.BlockID{Hash: h32("other-block"), PartSetHeader: types.PartSetHeader{Total: 3, Hash: h32("other-parts")}}
+
+	for _, sigLen := range []int{96, 97, 200} {
+		t.Run(fmt.Sprintf("len=%d", sigLen), func(t *testing.T) {
+			voteA := f.signedBLSVote(t, f.blockID, 2)
+			voteA.ExtensionSignature = make([]byte, sigLen)
+			voteB := f.signedBLSVote(t, otherBlockID, 2)
+			dve, err := types.NewDuplicateVoteEvidence(voteA, voteB, fixedTime, f.blsValSet)
+			require.NoError(t, err)
+			wantErr := sigLen > 96
+			require.Equal(t, wantErr, dve.ValidateBasic() != nil)
+
+			evp, err := types.EvidenceToProto(dve)
+			require.NoError(t, err)
+			pe := new(cmtproto.Evidence)
+			require.NoError(t, pe.Unmarshal(mustMarshal(t, evp)))
+			_, err = types.EvidenceFromProto(pe)
+			require.Equal(t, wantErr, err != nil)
+		})
+	}
+}
+
 func TestVectorsPersistedState(t *testing.T) {
 	v := loadVectors(t)
 	f := newFixture(t)

@@ -136,6 +136,10 @@ func (evpool *Pool) Update(state sm.State, ev types.EvidenceList) {
 func (evpool *Pool) AddEvidence(ev types.Evidence) error {
 	evpool.logger.Info("Attempting to add evidence", "ev", ev)
 
+	// Vote extensions are unsigned, so drop them. Padded copies of the same
+	// evidence then collapse into one, and we don't gossip the padding.
+	ev = stripVoteExtensions(ev)
+
 	// We have already verified this piece of evidence - no need to do it again
 	if evpool.isPending(ev) {
 		evpool.logger.Info("Evidence already pending, ignoring this one", "ev", ev)
@@ -555,6 +559,31 @@ func bytesToEv(evBytes []byte) (types.Evidence, error) {
 
 func evMapKey(ev types.Evidence) string {
 	return string(ev.Hash())
+}
+
+// stripVoteExtensions returns duplicate vote evidence without the votes'
+// extension fields. Any other evidence, or evidence without them, is returned
+// as is.
+func stripVoteExtensions(ev types.Evidence) types.Evidence {
+	dve, ok := ev.(*types.DuplicateVoteEvidence)
+	if !ok || dve.VoteA == nil || dve.VoteB == nil {
+		return ev
+	}
+	if !hasVoteExtension(dve.VoteA) && !hasVoteExtension(dve.VoteB) {
+		return ev
+	}
+	stripped := *dve
+	stripped.VoteA = dve.VoteA.Copy()
+	stripped.VoteB = dve.VoteB.Copy()
+	for _, vote := range []*types.Vote{stripped.VoteA, stripped.VoteB} {
+		vote.Extension = nil
+		vote.ExtensionSignature = nil
+	}
+	return &stripped
+}
+
+func hasVoteExtension(vote *types.Vote) bool {
+	return len(vote.Extension) > 0 || len(vote.ExtensionSignature) > 0
 }
 
 // big endian padded hex

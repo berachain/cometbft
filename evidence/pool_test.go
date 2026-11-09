@@ -1,6 +1,7 @@
 package evidence_test
 
 import (
+	"bytes"
 	"os"
 	"testing"
 	"time"
@@ -228,6 +229,28 @@ func TestVerifyPendingEvidencePasses(t *testing.T) {
 
 	err = pool.CheckEvidence(types.EvidenceList{ev})
 	assert.NoError(t, err)
+}
+
+func TestAddEvidenceStripsVoteExtensions(t *testing.T) {
+	var height int64 = 1
+	pool, val := defaultTestPool(t, height)
+	ev, err := types.NewMockDuplicateVoteEvidenceWithValidator(height, defaultEvidenceTime.Add(1*time.Minute),
+		val, evidenceChainID)
+	require.NoError(t, err)
+
+	// Extension fields are unsigned, so differently padded copies all verify.
+	for _, pad := range []byte{1, 2} {
+		padded := *ev
+		padded.VoteA = ev.VoteA.Copy()
+		padded.VoteA.Extension = []byte{pad}
+		padded.VoteA.ExtensionSignature = bytes.Repeat([]byte{pad}, 96)
+		require.NoError(t, pool.AddEvidence(&padded))
+	}
+
+	evs, _ := pool.PendingEvidence(defaultEvidenceMaxBytes)
+	require.Len(t, evs, 1)
+	assert.Equal(t, ev.Hash(), evs[0].Hash())
+	assert.Equal(t, ev.Hash(), pool.EvidenceFront().Value.(types.Evidence).Hash())
 }
 
 func TestVerifyDuplicatedEvidenceFails(t *testing.T) {
