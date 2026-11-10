@@ -348,8 +348,12 @@ func TestBadBlockStopsPeer(t *testing.T) {
 	// at this time, reactors[0-3] is the newest
 	assert.Equal(t, 3, reactorPairs[1].reactor.Switch.Peers().Size())
 
-	// Mark reactorPairs[3] as an invalid peer. Fiddling with .store without a mutex is a data
-	// race, but can't be easily avoided.
+	// Mark reactorPairs[3] as an invalid peer by swapping its store. The pool
+	// routine reads .store while it syncs, so wait for the reactor to switch to
+	// consensus, which stops the pool and ends that routine, before swapping.
+	require.Eventually(t, func() bool {
+		return !reactorPairs[3].reactor.pool.IsRunning()
+	}, 10*time.Second, 50*time.Millisecond, "reactorPairs[3] did not switch to consensus")
 	reactorPairs[3].reactor.store = otherChain.reactor.store
 
 	lastReactorPair := newReactor(t, log.TestingLogger(), genDoc, privVals, 0)

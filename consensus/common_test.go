@@ -713,8 +713,17 @@ func ensurePrevote(voteCh <-chan cmtpubsub.Message, height int64, round int32) {
 func ensureVote(voteCh <-chan cmtpubsub.Message, height int64, round int32,
 	voteType cmtproto.SignedMsgType,
 ) {
+	ensureVoteWithin(voteCh, height, round, voteType, ensureTimeout)
+}
+
+// ensureVoteWithin is ensureVote with an explicit timeout, for tests whose
+// votes legitimately take longer than ensureTimeout to appear, for example
+// after a maximum-size block under the race detector.
+func ensureVoteWithin(voteCh <-chan cmtpubsub.Message, height int64, round int32,
+	voteType cmtproto.SignedMsgType, timeout time.Duration,
+) {
 	select {
-	case <-time.After(ensureTimeout):
+	case <-time.After(timeout):
 		panic("Timeout expired while waiting for NewVote event")
 	case msg := <-voteCh:
 		voteEvent, ok := msg.Data().(types.EventDataVote)

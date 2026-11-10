@@ -687,20 +687,12 @@ func TestRejectOversizedProposals(t *testing.T) {
 	})
 	require.True(t, success)
 
-	select {
-	case e := <-css[1].peerMsgQueue:
-		// if we receive a message here, the peer incorrectly accepted the
-		// oversized proposal
-		if _, receivedProposal := e.Msg.(*ProposalMessage); receivedProposal {
-			assert.Fail(t, "peer incorrectly accepted oversized proposal")
-			return
-		}
-		// invalid state, we received some other unexpected message type, fail
-		// the test
-		assert.Fail(t, "received unexpected message type on peer msg queue, expected *ProposalMessage")
-	case <-ctx.Done():
-	case <-time.After(500 * time.Millisecond):
-		// timeout after 500ms if nothing has happened and assume peer rejected
-		// the proposal
-	}
+	// The reactor rejects the proposal before it reaches the consensus state
+	// and stops the peer that sent it. Both consensus states are running, so
+	// reading css[1].peerMsgQueue here would race with css[1]'s own receive
+	// loop and could pick up ordinary round traffic. Assert on the peer being
+	// dropped instead: an accepted proposal leaves the peer connected.
+	require.Eventually(t, func() bool {
+		return switches[1].Peers().Size() == 0
+	}, 2*time.Second, 10*time.Millisecond, "peer was not dropped for the oversized proposal")
 }
