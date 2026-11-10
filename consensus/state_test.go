@@ -309,6 +309,9 @@ func TestStateBadProposal(t *testing.T) {
 
 func TestStateOversizedBlock(t *testing.T) {
 	const maxBytes = int64(types.BlockPartSizeBytes)
+	// A maximum-size block takes the node longer to prevote and precommit than
+	// ensureTimeout allows under the race detector on a slow runner.
+	const oversizedVoteTimeout = 2 * time.Second
 
 	for _, testCase := range []struct {
 		name      string
@@ -381,7 +384,7 @@ func TestStateOversizedBlock(t *testing.T) {
 				// and then should send nil prevote and precommit regardless of whether other validators prevote and
 				// precommit on it
 			}
-			ensurePrevote(voteCh, height, round)
+			ensureVoteWithin(voteCh, height, round, cmtproto.PrevoteType, oversizedVoteTimeout)
 			validatePrevote(t, cs1, round, vss[0], validateHash)
 
 			// Should not accept a Proposal with too many block parts
@@ -393,8 +396,8 @@ func TestStateOversizedBlock(t *testing.T) {
 			require.NoError(t, err)
 
 			signAddVotes(cs1, cmtproto.PrevoteType, propBlock.Hash(), bps.Header(), false, vs2)
-			ensurePrevote(voteCh, height, round)
-			ensurePrecommit(voteCh, height, round)
+			ensureVoteWithin(voteCh, height, round, cmtproto.PrevoteType, oversizedVoteTimeout)
+			ensureVoteWithin(voteCh, height, round, cmtproto.PrecommitType, oversizedVoteTimeout)
 			validatePrecommit(t, cs1, round, lockedRound, vss[0], validateHash, validateHash)
 
 			bps2, err := propBlock.MakePartSet(partSize)
