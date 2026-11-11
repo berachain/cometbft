@@ -235,3 +235,66 @@ func TestPBTSFarFutureProposalRejectedAtHighRound(t *testing.T) {
 	require.Equal(t, height, cs.Height,
 		"a far-future proposal was committed: chain would halt on a poisoned LastBlockTime")
 }
+
+// TestPBTSPOLRoundWithoutPolkaPrevotedNil is a regression test for re-proposals
+// skipping the timeliness check without a polka in POLRound.
+//
+// Round 0 ends with a nil polka, so no block got +2/3 prevotes. The round 1
+// proposer then sends a fresh far-future block labeled POLRound 0. It must be
+// prevoted nil: skipping timeliness is only safe when +2/3 prevoted that block
+// in POLRound. Before the fix the block was prevoted and, once committed,
+// stalled the next height until the wall clock caught up with it.
+func TestPBTSPOLRoundWithoutPolkaPrevotedNil(t *testing.T) {
+	const numValidators = 4
+
+	c := test.ConsensusParams()
+	app := kvstore.NewInMemoryApplication()
+	genesisTime := cmttime.Now().Add(-10 * time.Second)
+	cs, vss := randStateWithAppImplGenesisTime(numValidators, app, c, genesisTime)
+
+	myPubKey, err := vss[0].GetPubKey()
+	require.NoError(t, err)
+	myAddress := myPubKey.Address()
+
+	proposalCh := subscribe(cs.eventBus, types.EventQueryCompleteProposal)
+	newRoundCh := subscribe(cs.eventBus, types.EventQueryNewRound)
+	voteCh := subscribe(cs.eventBus, types.EventQueryVote)
+
+	height, round := cs.Height, cs.Round
+	chainID := cs.state.ChainID
+
+	// Round 0: the observed validator proposes and prevotes its own block, the
+	// others prevote and precommit nil, so round 0 has a nil polka.
+	startTestRound(cs, height, round)
+	ensureNewRound(newRoundCh, height, round)
+	ensureNewProposal(proposalCh, height, round)
+	ensurePrevote(voteCh, height, round)
+	for _, vs := range vss[1:] {
+		signAddVotes(cs, cmtproto.PrevoteType, nil, types.PartSetHeader{}, false, vs)
+		ensurePrevote(voteCh, height, round)
+	}
+	ensurePrecommit(voteCh, height, round)
+	for _, vs := range vss[1:] {
+		signAddVotes(cs, cmtproto.PrecommitType, nil, types.PartSetHeader{}, true, vs)
+		ensurePrecommit(voteCh, height, round)
+	}
+
+	// Round 1: vss[1] proposes a fresh block 30s ahead (inside the 60s
+	// block_time_tolerance) and claims POLRound 0.
+	round++
+	incrementRound(vss[1:]...)
+	ensureNewRound(newRoundCh, height, round)
+
+	block, blockParts, blockID := createProposalBlockWithTime(t, cs, cmttime.Now().Add(30*time.Second))
+	proposal := types.NewProposal(height, round, 0, blockID, block.Time)
+	signProposal(t, proposal, chainID, vss[1])
+	require.NoError(t, cs.SetProposalAndBlock(proposal, block, blockParts, "peer"))
+
+	ensureProposal(proposalCh, height, round, blockID)
+	ensurePrevote(voteCh, height, round)
+
+	gotVote := cs.Votes.Prevotes(round).GetByAddress(myAddress)
+	require.NotNil(t, gotVote, "observed validator did not prevote at round %d", round)
+	require.True(t, gotVote.BlockID.IsNil(),
+		"POLRound 0 without a polka must be prevoted nil, got block %X", gotVote.BlockID.Hash)
+}

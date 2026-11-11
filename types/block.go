@@ -11,6 +11,7 @@ import (
 	gogotypes "github.com/cosmos/gogoproto/types"
 
 	"github.com/cometbft/cometbft/crypto"
+	"github.com/cometbft/cometbft/crypto/bls12381"
 	"github.com/cometbft/cometbft/crypto/merkle"
 	"github.com/cometbft/cometbft/crypto/tmhash"
 	"github.com/cometbft/cometbft/libs/bits"
@@ -709,8 +710,17 @@ func (cs CommitSig) ValidateBasic() error {
 		}
 		// NOTE: Timestamp validation is subtle and handled elsewhere.
 		// NOTE: Signature can be empty when using BLS aggregation.
-		if len(cs.Signature) > MaxSignatureSize {
-			return fmt.Errorf("signature is too big (max: %d)", MaxSignatureSize)
+		maxSigSize := MaxSignatureSize
+		switch cs.BlockIDFlag {
+		case BlockIDFlagAggCommit, BlockIDFlagAggCommitAbsent, BlockIDFlagAggNil, BlockIDFlagAggNilAbsent:
+			// Aggregated entries are BLS only, and absent ones are never verified.
+			// Cap them at the size bera-v1.x enforces on decode so we never commit
+			// a block v1.x nodes can't decode. Absent entries are not forced empty
+			// yet so this line accepts the same commits as bera-v1.x.
+			maxSigSize = bls12381.SignatureLength
+		}
+		if len(cs.Signature) > maxSigSize {
+			return fmt.Errorf("signature is too big (max: %d)", maxSigSize)
 		}
 	}
 

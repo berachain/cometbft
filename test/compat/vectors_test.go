@@ -361,6 +361,39 @@ func TestVectorsCommits(t *testing.T) {
 	require.NoError(t, f.edValSet.VerifyCommit(chainID, f.blockID, height, edCommit))
 }
 
+// TestAggCommitAbsentSignatureSize checks that this line rejects oversized
+// signatures in aggregated absent entries exactly where bera-v1.x does
+// (MaxSignatureSize 96 there), so a proposer here can't commit a block that
+// bera-v1.x nodes fail to decode.
+func TestAggCommitAbsentSignatureSize(t *testing.T) {
+	f := newFixture(t)
+	for _, tc := range []struct {
+		sigLen    int
+		expectErr bool
+	}{
+		{bls12381.SignatureLength, false},
+		{bls12381.SignatureLength + 1, true},
+		{200, true},
+	} {
+		agg := f.aggCommit(t)
+		idx := -1
+		for i, cs := range agg.Signatures {
+			if cs.BlockIDFlag == types.BlockIDFlagAggCommitAbsent {
+				idx = i
+				break
+			}
+		}
+		require.GreaterOrEqual(t, idx, 0)
+		agg.Signatures[idx].Signature = make([]byte, tc.sigLen)
+
+		require.Equal(t, tc.expectErr, agg.ValidateBasic() != nil, "sig len %d", tc.sigLen)
+		pc := new(cmtproto.Commit)
+		require.NoError(t, pc.Unmarshal(mustMarshal(t, agg.ToProto())))
+		_, err := types.CommitFromProto(pc)
+		require.Equal(t, tc.expectErr, err != nil, "decode, sig len %d", tc.sigLen)
+	}
+}
+
 func durPtr(d time.Duration) *time.Duration { return &d }
 
 func paramsUpdate() *cmtproto.ConsensusParams {
@@ -501,6 +534,33 @@ func TestVectorsEvidence(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, ev.ValidateBasic())
 	v.eqHex(t, "dve_hash", ev.Hash())
+}
+
+// TestDuplicateVoteEvidenceExtensionSignatureSize checks that this line rejects
+// oversized extension signatures on evidence votes exactly where bera-v1.x does
+// (MaxSignatureSize 96 there), so it never commits evidence v1.x can't decode.
+func TestDuplicateVoteEvidenceExtensionSignatureSize(t *testing.T) {
+	f := newFixture(t)
+	otherBlockID := types.BlockID{Hash: h32("other-block"), PartSetHeader: types.PartSetHeader{Total: 3, Hash: h32("other-parts")}}
+
+	for _, sigLen := range []int{96, 97, 200} {
+		t.Run(fmt.Sprintf("len=%d", sigLen), func(t *testing.T) {
+			voteA := f.signedBLSVote(t, f.blockID, 2)
+			voteA.ExtensionSignature = make([]byte, sigLen)
+			voteB := f.signedBLSVote(t, otherBlockID, 2)
+			dve, err := types.NewDuplicateVoteEvidence(voteA, voteB, fixedTime, f.blsValSet)
+			require.NoError(t, err)
+			wantErr := sigLen > 96
+			require.Equal(t, wantErr, dve.ValidateBasic() != nil)
+
+			evp, err := types.EvidenceToProto(dve)
+			require.NoError(t, err)
+			pe := new(cmtproto.Evidence)
+			require.NoError(t, pe.Unmarshal(mustMarshal(t, evp)))
+			_, err = types.EvidenceFromProto(pe)
+			require.Equal(t, wantErr, err != nil)
+		})
+	}
 }
 
 func TestVectorsPersistedState(t *testing.T) {
